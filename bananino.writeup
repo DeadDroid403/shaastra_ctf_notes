@@ -1,0 +1,36 @@
+1. first look
+got a single stripped elf binary called bananino, chmod +x and ran it with a random string and it just said "Enter license key: Invalid key." so basically a classic keygen style reverse challenge, no source no symbols, gotta actually open it in a disassembler. no gdb on this box so used radare2 insted
+
+2. loading it up
+ran r2 -A -q -c 'afl' on it to list functions, got main plus two small helper funcs fcn.00001209 and fcn.00001150. dumped main with pdf and went thru it line by line, found a bunch of checks chained together with jumps to "Invalid key." so the validation is basically multiple gates the input has to pass one by one before it prints the reward
+
+3. breaking down the checks
+first gate is strlen == 12 so key must be exactly 12 chars, nothing more nothing less. second gate loops over all 12 chars and calls fcn.00001209 on each one, which on reading turned out to just check if the byte is in range 0x30-0x39 (digits) or 0x41-0x5a (uppercase letters), so basically isalnum but only uppercase, no lowercase allowed. third gate is the interesting one, for i from 0 to 10 it computes (3*key[i] + key[i+1]) mod 256 and compares against a hardcoded 11 byte table at offset 0x2020, so each char is kinda chained to the next one thru this linear formula. fourth gate just xors all 12 bytes together and checks the result equals 9
+
+4. solving the chain
+since the recurrence links key[i+1] to key[i] (key[i+1] = (table[i] - 3*key[i]) mod 256) i can just bruteforce the first char only, only 36 possibilities (A-Z and 0-9), and derive the rest of the 12 chars deterministically from the table, then just check if all of them stayed within valid charset and if the final xor comes out to 9. wrote a tiny python loop for this
+
+table1 = [0x29,0xef,0x35,0xeb,0x49,0x2c,0xe6,0x1b,0xea,0x31,0x24]
+valid = [c for c in range(256) if (0x30<=c<=0x39) or (0x41<=c<=0x5a)]
+for k0 in valid:
+    key=[k0]
+    for i in range(11):
+        nxt=(table1[i]-3*key[i])%256
+        if nxt not in valid: break
+        key.append(nxt)
+    else:
+        if len(key)==12 and (key[0]^key[1]^...^key[11])==9:
+            print(bytes(key))
+
+ran it and got exactly ONE valid combo out of all 36 starting chars, which is nice becoz it means the constraints are tight enough that bruteforcing the full 12 char space blindly (36^12) would never finish but bruteforcing just the first char gives the whole key instantly
+
+5. getting the flag
+the unique key that came out was R3V3RS3M4NGO so just fed that into the binary
+
+echo "R3V3RS3M4NGO" | ./bananino
+
+and it printed License accepted. Your reward: Shaastra{k3y_g3n_m4k3s_m3_d1zzy} directly, didnt even need to touch the reward generation logic (which was a separate xor+rotate thing using a second 32 byte table) since the binary computes and prints it itself once the key passes
+
+flag - Shaastra{k3y_g3n_m4k3s_m3_d1zzy}
+
+root cause/design here is basically security thru obscurity, the "license check" is just a chain of arithmetic constraints on consecutive bytes which looks unbreakable if u try to bruteforce the whole key at once but becomes trivial once u realise each char determines the next one so only the very first char needs guessing

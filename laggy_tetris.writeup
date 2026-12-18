@@ -1,0 +1,21 @@
+1. first look
+so this one gave a actual source code tar, extracted it and its a rust tetris, engine crate + axum server crate. the challenge is basically clear 50 lines but the cabinet only reads ur inputs once every 2 sec, max 15 windows and each window max 64 actions. garbage row added after every 2nd window. nobody can do it by hand obvsly becoz 2sec lag is brutal
+
+2. the maths
+read engine/src/lib.rs and theres a invariant in their own fuzz test, cells = 4*locked + 9*garbage - 10*lines. so to win with lines=50 and garbage around 7 you need atleast ~110 locked pieces. but /api/start only gives u the opening deal which is 6 bags = 42 pieces. 42 is nowhere near 110 so basically u HAVE to predict the pieces beyond the deal, which means u need to know the rng future
+
+3. the rng leak
+pieces come from xorshift128+ seeded from a hmac derived seed which is never exposed directly. BUT in Game::new it does this, scores: (0..4).map(|_| rng.next() >> 12). and these 4 "scores" are literally returned in /api/start as a high score table lol. so thats 4 raw rng outputs with just the bottom 12 bits chopped off, top 52 bits each. 4*52 = 208 bits of info about a 128 bit state, way overdetermined
+
+4. cracking the state
+wrote the xorshift128+ next() symbolically in z3, two 64 bit bitvecs for the state, ran next() 4 times and constrained LShR(out,12) == score for each. solved in like half a sec and got back the exact s0,s1. verified by regenerating the 6 opening bags and matching it against the deal string from /api/start, matched perfect. after that i can roll the rng forward and know every future piece AND every garbage hole position
+
+5. the bot
+ported the whole rust engine to python exactly (srs kicks, garbage, the end_window gravity nudge, everything) then threw a el-tetris placement bot on it, the classic heuristic with landing height, holes, row/col transitions, well sums. for each piece it brute forces all rotation+shift placements, sims on a clone, scores the board and picks best. the tricky part was the action budget, i pack placements into windows until adding next one crosses 64 chars then flush the window which triggers engine gravity+garbage, then replan from live state. it cleared 50 lines in like 7 to 8 windows, verified by full replay before sending
+
+6. timing and submit
+server checks window k cant be submitted before k*2sec elapsed, elapsed+500 < need check. so for 8 windows need = 16000ms, just waited ~17s after start then posted {token, windows:[...]} to /api/play in one shot. session expires at 45s so plenty margin. replay hit status won and it dropped the flag
+
+flag - Shaastra{n3v3r_g0nn4_g1v3_y0u_4n_I_p13c3}
+
+root cause is basically they used a non crypto rng (xorshift128+) for the piece sequence and then leaked raw outputs of it through the scores field, so the whole "random" game becomes fully predictable offline and u can just solve it with a bot

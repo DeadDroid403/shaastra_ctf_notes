@@ -1,0 +1,19 @@
+1. first look
+opened the site and its just a login form, admin password box. nothing fancy. but under the form there was a html comment and some text saying ENCRYPTION MD5 (DEPRECATED) and dev note like "system hash is currently set to figure it out need to update to bcrypt soon" lol that line itself is a big hint tbh
+
+2. what i was thinking
+MD5 + php + == this combo is like a classic thing, loose comparsion bug. if the code is doing something like if(md5($password) == $hash) then php will try to convert both sides to number if they look like "0e123456" type string (scientific notation). so two totally different hash can still match as equal becoz php thinks both are 0 basically lol. ppl call it "magic hash"
+
+3. tried it
+just send a password which i already knew the md5 of, which starts with 0e and only digits after
+used this value - 240610708
+md5 of that is 0e462097431906509019562988736854
+
+curl -X POST http://34.14.161.157:8084/ -d "password=240610708"
+
+4. it worked somehow
+got access first try not even kidding. server probably doing the == thing so both side became "0" numerically and passed the check even tho actual password totally different
+
+flag - Shaastra{w0w_u_g03_y03r_a45w3r}
+
+basically root cause is using == for comparing hashes in php insted of === or hash_equals, this type juggling thing is pretty old bug but still works lol

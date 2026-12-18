@@ -1,0 +1,27 @@
+constant time - crypto
+
+1. first look
+we get ctaes.py which is a "constant time" aes implementation, a known plaintext memo.txt with its ciphertext memo.txt.enc, and vault.txt.enc which we need to decrypt. same key used for both, ecb mode. the commit message in the script says they removed the GF(2^8) inversion from the sbox becoz "it was the slow part" and just kept the affine transform lol
+
+2. the broken sbox
+normal aes sbox does two things, first invert the byte in GF(2^8) then apply an affine transform over GF(2). the inversion is what gives aes its nonlinearity and security. this implementation just does the affine part, x ^ rotl(x,1) ^ rotl(x,2) ^ rotl(x,3) ^ rotl(x,4) ^ 0x63. thats a linear function over GF(2) which means the entire cipher becomes affine over GF(2). subbytes is affine, shiftrows is a permutation, mixcolumns is linear, addroundkey is affine, so the whole encryption is just one big affine transformation on the bits
+
+3. recovering the key
+since everything is affine over GF(2), encryption is basically E(p,k) = M*k + f(p) where M is a 128x128 binary matrix and f(p) is the encryption with a zero key. we know plaintext and ciphertext for memo.txt so we can set up 128 equations in 128 unknowns (the key bits). encrypt the first block with key=0 to get the constant term, then flip each key bit one at a time to build the matrix columns, solve the linear system over GF(2) with gaussian elimination
+
+```
+zero_key = bytes(16)
+ct_zero = encrypt_block(pt_block, expand_key(zero_key))
+for j in range(128):
+    key_bytes = bytearray(16)
+    key_bytes[j//8] |= (1 << (j%8))
+    ct_j = encrypt_block(pt_block, expand_key(bytes(key_bytes)))
+    # column j = ct_j XOR ct_zero (bitwise)
+# solve A * key_bits = target_bits XOR ct_zero_bits over GF(2)
+```
+
+recovered key was 76bba2c68c5ad5edb0aa0eef76413e46, verified it encrypts memo.txt correctly then used it to decrypt vault.txt.enc
+
+flag - Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}
+
+removing the GF(2^8) inversion from the aes sbox destroys all nonlinearity, the entire cipher becomes a system of linear equations over GF(2) and the key can be recovered from a single known plaintext-ciphertext pair

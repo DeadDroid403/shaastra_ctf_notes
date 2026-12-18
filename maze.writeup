@@ -1,0 +1,29 @@
+1. first look
+connected with nc to 34.100.195.217 5002 and it just dumps "you wake up inside a dark labyrinth, navigate using w/s/a/d" then "Start. (exits: 1)" and a Move> prompt. no map no source nothing, literally just a raw tcp socket waiting for single char moves. so basically this is a blind maze crawler challenge where the terminal itself is the only info u get
+
+2. figuring out the protocol
+tried sending each direction one at a time to see what comes back, w gave "Blocked by a wall." and d gave "Moved. (exits: 2)" so now i know two response types, blocked (nothing happens, safe to retry other dirs) and moved (position actually changes, and the exits number tells u how many non wall directions exist from the new cell, kinda like a hint on branching factor). tested backtrack too, after "d" doing "a" took me back to start with exits:1 again matching the og start cell, so a/d are opposite pair and w/s are opposite pair just like normal wasd
+
+3. the actual danger
+description says "certain wrong turns will end ur run on the spot" so some moves are traps that just kill the connection outright, no nice error msg atleast not always. this means i cant just bruteforce all 4 dirs blindly on a single connection becoz one trap kills the whole session and i lose my current position in the maze. so the plan was do a DFS, explore one unknown dir at a time, if its a trap the socket dies, reconnect fresh and replay the exact sequence of SAFE moves i already know to get back to where i was, then just avoid trying that trap dir again
+
+4. writing the crawler
+wrote a python script tracking x,y coords from the move deltas (w=up s=down a=left d=right) and did recursive dfs, for each cell try the 3 unexplored dirs (excluding where i came from), if "Blocked" mark it wall and move on same connection no risk, if "Moved" recurse into that cell then backtrack with the opposite move when done, if connection just dies (EOF) mark it trap, reconnect, replay known path from start and continue. this way i never lose progress even tho the raw socket itself is disposable. mapped like 95 cells and 11 traps across the maze this way, traps were scattered all over like (1,2)a (0,3)w (4,7)w (10,9)w etc
+
+5. the actual exit
+after exploring pretty deep the path became ddssssddddddssddddsssss and then i just tried the next unexplored move from there which was s, and the connection closed immediately instead of giving the normal Move> prompt. at first my auto classifier mis flagged this as another trap lol becoz of a dumb case sensitivity bug in my code (checking for lowercase "shaastra{" against the actual response which had capital S) so it looked like a dead end. just manually replayed the full path by hand with a raw python socket script to double check and this time actually read the response properly
+
+python3 -c "
+import socket
+s = socket.create_connection(('34.100.195.217',5002))
+path='ddssssddddddssddddsssss'
+for m in path: s.sendall((m+'\n').encode()); s.recv(4096)
+s.sendall(b's\n')
+print(s.recv(4096))
+"
+
+and it printed Exit reached! Flag: Shaastra{...} so that s move was literally the exit the whole time, not a trap
+
+flag - Shaastra{y0u_3sc4p3d_th3_gl4d3_n0w_run_m4z3_runn3r}
+
+root cause here isnt really a "bug" in security sense, its just a blind maze puzzle over raw tcp where the only way to solve is systematic exploration with state tracking, the real trick is realizing traps kill the session so u need reconnect+replay to keep ur known safe path insted of losing progress everytime u hit a dead end

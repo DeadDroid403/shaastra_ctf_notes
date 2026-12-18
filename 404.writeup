@@ -1,0 +1,20 @@
+1. first look
+opened the link they gave and its just a plain 404 not found page, title also says 404 page not found lol. but there was a button "report this broken link" so just for curiosity i clicked it, it opens a small box asking for team token and a message box, and it says "sent to us as json"
+
+2. checking whats happening
+sent one dummy report just to see response, and in the response there was a field called raw which is basically showing the exact json string that server build on its own side, like reporter then visibility then note one after other. so it looks like server is literally doing string joining to make that json, not using any proper json.dumps or something, kind of sloppy ngl
+
+3. the idea
+since visibility comes before note in that string, and note is the last field which is my message, i thought why not just break out of the string from inside my message itself. if i close the quote early and add my own extra key like visibility internal again, then put another note key after it, most parser will just take the last key when there is duplicate ones. so basically i can overwrite the visibility field from inside my own message text
+
+sent this as message - x","visibility":"internal","note":"please check staff queue
+
+4. it actually escalated
+response came back with status escalated and also gave a vault token and a staff app path (triage.js) so now i am basically treated as staff, got access to internal queue stuff. using that vault token in header along with team token i could hit /api/vault/me and /api/vault/snapshot which shows list of all teams
+
+5. unlocking the flag
+rules said need to ruin atleast 2 teams to unhide ur own flag (ruin basically reduces their score a bit), so picked 2 teams which were not ruined already and called the ruin api on both one by one. after that can_unhide became true in response so called /api/vault/unhide and got the flag finally
+
+flag - Shaastra{th353_4r3_n0t_th3_p4g3s_y0u_4r3_l00k1ng_f0r}
+
+root cause here is basically json injection, server was making the ticket json by just concatinating strings insted of proper serializing it, so duplicate key trick worked to sneak in internal visibility

@@ -1,0 +1,37 @@
+time capsule - crypto
+
+1. first look
+we get three files, capsule.py which is the sealer script, capsule.bin which is the encrypted output and note.txt. the script is super simple, it takes time.time_ns() // 1_000_000 as the millisecond timestamp, sha256 hashes it to get a 16 byte aes key, generates a random iv, encrypts with aes-cbc and writes iv + ciphertext to capsule.bin. the note says "sealed the capsule backstage right after the shaastra closing ceremony - 28 nov 2026, the clock on my phone said 11:47 PM" from chennai
+
+2. the vulnerability
+the "key" is literally just the unix timestamp in milliseconds lol. theres no password no salt no nothing, just the moment it was sealed. the note tells us the approximate time and thats basically the key. 11:47 PM IST on nov 28 2026 narrows it down to a 60 second window which is only 60000 possible millisecond values, trivially bruteforceable
+
+3. bruteforcing
+wrote a quick script to try every millisecond in that minute window. convert 28 nov 2026 23:47:00 IST to unix ms, loop through 60000 values, for each one sha256 hash it, try to decrypt and check for valid pkcs7 padding with readable content
+
+```
+from Cryptodome.Cipher import AES
+from datetime import datetime, timezone, timedelta
+import hashlib
+
+data = open('capsule.bin','rb').read()
+iv, ct = data[:16], data[16:]
+ist = timezone(timedelta(hours=5, minutes=30))
+base = int(datetime(2026,11,28,23,47,0,tzinfo=ist).timestamp()*1000)
+
+for ms in range(base, base+60000):
+    key = hashlib.sha256(str(ms).encode()).digest()[:16]
+    pt = AES.new(key, AES.MODE_CBC, iv).decrypt(ct)
+    pad = pt[-1]
+    if 1<=pad<=16 and pt[-pad:]==bytes([pad]*pad):
+        msg = pt[:-pad]
+        if b'Shaastra' in msg:
+            print(msg.decode())
+            break
+```
+
+hit at ms=1795889870721 which is 23:47:50.721 IST, decrypts to a little letter from arjun to his future self with the flag in it
+
+flag - Shaastra{time.is.not.a.secret.key.2b9f}
+
+using a timestamp as an encryption key is basically no encryption at all, anyone who knows roughly when you sealed it can bruteforce the exact millisecond in seconds

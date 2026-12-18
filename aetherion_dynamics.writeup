@@ -1,0 +1,30 @@
+1. first look
+opened the link and it was just some fake corporate website, aetherion dynamics, infra company type ui with stats and all, nothing clickable actually works. so checked robots.txt sitemap etc, all 404. then just started guessing common paths and hit /graphql which gave 400 bad request insted of 404, that was the first real clue that smth is live there
+
+2. the idea
+400 on graphql basically means the route exists but my request body is wrong, graphql endpoints usually have introspection enabled if devs forgot to disable it in prod, so tried sending the full introspection query to dump the schema
+
+curl -s -X POST http://34.100.195.217:8083/graphql -H "Content-Type: application/json" -d '{"query":"query IntrospectionQuery { __schema { types { name fields { name args { name } } } } } "}'
+
+and yeah it worked, got back full schema with queries like me, companySecret, debugSqlQuery, internalLogViewer, adminPanelConfig, promoteToManager mutation, updateMetadata mutation etc. companySecret looked like the obvious target ngl
+
+3. tried it
+ran `{ me }` first just to see who i am as default user
+
+{"data":{"me":"User: guest_employee | Role: EMPLOYEE | Metadata: {\"theme\": \"light\", \"notifications\": true}"}}
+
+then tried `{ companySecret }` straight up and it said Access Denied Managers Only. tried promoteToManager mutation too but that said Unauthorized You must be a Manager or in Debug Mode. so basically two locks, need debug mode first then promote
+
+4. breaking it
+updateMetadata(metadataJson) mutation takes a json string, tried putting role directly in it like {"role":"MANAGER"} but server rejected saying Invalid Config Key 'role', Allowed keys are theme notifications debug_mode. that error msg basically gave away the answer lol, so just set debug_mode true insted
+
+mutation { updateMetadata(metadataJson: "{\"debug_mode\":true}") { ok } }
+
+after that metadata showed debug_mode true in the me query
+
+5. getting the secret
+ran promoteToManager mutation again and this time it actually returned newRole MANAGER so the debug mode check passed, role got upgraded on the session. then just called companySecret again and boom it gave the flag directly, no more access denied
+
+flag - Shaastra{Wh1ch_D3v_L3ft_D3bug_M0d3_F1r3_H1m}
+
+root cause is basically broken access control, a privilege esclation check was relying on a user controlled debug_mode flag insted of a real server side admin check, and on top of that graphql introspection was left on in prod which made finding all this way too easy

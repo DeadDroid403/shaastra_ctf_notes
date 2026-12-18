@@ -1,0 +1,22 @@
+1. what is this
+so we get a befunge-93 flag checker running on an 80x25 torus, theres a reference interpreter befunge.py and the actual program torsion.bf. you type ur guess and it says Correct! or Nope. the readme also has this ominous line "patching it is up to you. it might not like that" which is basically telling you dont try to patch ur way out of this lol
+
+2. reading the befunge
+opened up torsion.bf and started tracing through it manually. row 0 inits a counter at grid[4][6], rows 6-7 are an input loop that reads 32 chars with ~ and stores them in row 1 cols 1-32. rows 2 and 3 have these weird strings of capital letters like AJMFMOAMLMAEDGNHBACOFPPBKMJCENFJ, turns out they encode the target bytes as nibbles using A-P mapping to 0-15 so A=0 B=1 etc, row 2 is the high nibble row 3 is low nibble. decoded the target array to [12, 156, 196, 93, 203, 230, 13, 204, 188, 193, 0, 64, 55, 108, 216, 120, 24, 6, 33, 239, 81, 243, 241, 28, 173, 203, 151, 43, 74, 211, 92, 157]. the verify loop at rows 16-19 just checks computed[i] == target[i] for each position
+
+3. the torsion part
+rows 9-13 are the actual transform and this is where it gets nasty. i instrumented the interpreter to log all p (put) operations and found that the program rewrites its own code during execution. specifically rows 10 and 11 get modified 256 times across 32 iterations, a digit constant at row 10 col 8 keeps changing and a +/- operator at row 11 col 4 toggles between addition and subtraction each round. so the transform is literally different every iteration becoz intermediate results feed back into the opcodes that compute the next values. thats why its called torsion, the code twists itself as it runs
+
+4. why you cant just patch it
+tried some stuff like modifying the program to skip the check or dump intermediate state, but the self modifying p instructions that rewrite the transform are part of the computation itself. if you change anything in the grid the p writes produce different values and the whole mixing goes wrong. the readme hint was not kidding lol. also tested the transform properties, its fully diffusing meaning changing one input byte changes all 32 output bytes and its non-affine mod 256 so you cant just solve a linear system
+
+5. solving with z3
+ended up instrumenting befunge.py to use z3 symbolic bitvectors insted of concrete input bytes. replaced the 32 input chars with BitVec variables, ran the interpreter symbolically so all the arithmetic including the self modifying puts gets tracked as z3 expressions. pinned the known bytes from the flag format, Shaastra{ at positions 0-8 and } at position 31 so only 22 unknowns. added constraints that each computed[i] == target[i] and also that unknown chars are printable ascii. z3 solved it in like a few seconds tbh
+
+echo 'Shaastra{s3lf_r3wr1t1ng_0pc0d3s}' | python3 befunge.py torsion.bf
+
+prints Correct!
+
+flag - Shaastra{s3lf_r3wr1t1ng_0pc0d3s}
+
+root cause is the program uses befunge's p instruction to rewrite its own opcodes during the mixing transform making it a self modifying cipher, the flag literally spells it out ngl

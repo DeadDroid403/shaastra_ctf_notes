@@ -1,0 +1,33 @@
+quorum - crypto
+
+1. first look
+we get a shamir secret sharing implementation over GF(2^8), threshold 3-of-5 custodians. the vault key is 32 bytes, shared one byte at a time. shares get re-dealt every hour with fresh random polynomials but the same secret. we have meera's shares (x=2) and kabir's shares (x=5) across 1080 hours, plus vault.enc encrypted with AES-GCM
+
+2. the vulnerability
+normally 2 shares are never enough to recover a threshold-3 secret no matter how many dealings you collect, becoz each new dealing adds 2 equations but also 2 new unknowns (the random coefficients). but the changelog mentions a "fix" in v1.2 where they made coefficients always nonzero using `1 + secrets.randbelow(255)` insted of uniform over [0,255]. this means coefficients are in [1,255] which is a bias, the flag literally says it: never zero is never random
+
+3. the attack
+for each key byte we try all 256 candidates. given a candidate k, for each hour we can solve the 2x2 linear system over GF(2^8) to recover the two polynomial coefficients (a1, a2) from meera and kabir's shares. the system is gmul(a1, 2) ^ gmul(a2, gmul(2,2)) = meera^k and gmul(a1, 5) ^ gmul(a2, gmul(5,5)) = kabir^k, solved with cramers rule. important gotcha btw, gmul(5,5) = 17 in GF(2^8) not 25, becoz its polynomial multiplication not regular integers
+
+for the correct key the recovered coefficients are always in [1,255] since thats what the code generates. for a wrong key the coefficients look random over [0,255] so with 1080 hours theres like a 98.5% chance at least one of them lands on zero. so the correct key byte is the unique one where NO coefficient across all 1080 hours is ever zero
+
+```
+det = gmul(2, gmul(5,5)) ^ gmul(gmul(2,2), 5)
+det_inv = ginv(det)
+for k in range(256):
+    ok = True
+    for h in hours:
+        rm = meera[h][pos] ^ k
+        rk = kabir[h][pos] ^ k
+        a1 = gmul(det_inv, gmul(gmul(5,5), rm) ^ gmul(gmul(2,2), rk))
+        a2 = gmul(det_inv, gmul(2, rk) ^ gmul(5, rm))
+        if a1 == 0 or a2 == 0:
+            ok = False
+            break
+```
+
+recovered key 26974403911edd1dd5a2bbbe529716838a31412a8ecc058df622e15d4d327a23, decrypted vault.enc with AES-GCM and got the flag
+
+flag - Shaastra{never.zero.is.never.random.c58e}
+
+the root cause is that excluding zero from shamir coefficients makes them non-uniform over GF(2^8), and with enough re-dealings of the same secret two shareholders can statistically distinguish the correct key from wrong ones by checking that all recovered coefficients stay nonzero
